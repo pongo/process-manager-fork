@@ -2,6 +2,7 @@ mod commands;
 mod config_handler;
 mod log_handler;
 mod monitoring;
+mod process_memory;
 mod process_manager;
 mod types;
 

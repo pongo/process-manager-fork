@@ -97,7 +97,7 @@ fn monitoring_samples_live_tree_and_uptime() {
         })
         .sum();
     // Windows may add console host processes to the tree as well.
-    assert!(metrics.memory_mb >= (memory_bytes as f64 / (1024.0 * 1024.0)).ceil() as u64);
+    assert!(metrics.working_set_mb.unwrap() >= memory_bytes.div_ceil(1024 * 1024));
     let root_memory = system
         .process(sysinfo::Pid::from_u32(root))
         .unwrap()

@@ -2,7 +2,7 @@ use crate::config_handler::ConfigHandler;
 use crate::log_handler::LogHandler;
 use crate::monitoring::Monitoring;
 use crate::process_manager::ProcessManager;
-use crate::types::{ProcessConfig, ProcessState};
+use crate::types::{ProcessConfig, ProcessMetrics, ProcessState};
 use chrono::Local;
 use serde_json::json;
 use std::io::BufRead;
@@ -222,7 +222,10 @@ pub async fn update_process(
 }
 
 #[tauri::command]
-pub async fn get_metrics(process_id: String, state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+pub async fn get_metrics(
+    process_id: String,
+    state: State<'_, AppState>,
+) -> Result<ProcessMetrics, String> {
     let pid = {
         let manager = state.manager.lock().map_err(|e| e.to_string())?;
         manager.get_process(&process_id).and_then(|p| p.pid)
@@ -231,19 +234,11 @@ pub async fn get_metrics(process_id: String, state: State<'_, AppState>) -> Resu
     if let Some(pid) = pid {
         let mut system = state.system.lock().map_err(|e| e.to_string())?;
         if let Ok(metrics) = Monitoring::get_process_metrics(pid, &mut system) {
-            return Ok(json!({
-                "cpu_percent": metrics.cpu_percent,
-                "memory_mb": metrics.memory_mb,
-                "memory_percent": metrics.memory_percent,
-            }));
+            return Ok(metrics);
         }
     }
 
-    Ok(json!({
-        "cpu_percent": 0.0,
-        "memory_mb": 0,
-        "memory_percent": 0.0,
-    }))
+    Ok(ProcessMetrics::default())
 }
 
 #[tauri::command]

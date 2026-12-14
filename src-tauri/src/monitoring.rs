@@ -1,4 +1,4 @@
-use crate::types::ProcessMetrics;
+use crate::{process_memory::private_working_set, types::ProcessMetrics};
 use std::collections::{HashMap, HashSet};
 use sysinfo::{Pid, ProcessRefreshKind, System};
 
@@ -16,6 +16,7 @@ impl Monitoring {
             system.processes().iter().map(|(&pid, process)| {
                 (pid, process.parent(), process.cpu_usage(), process.memory())
             }),
+            |pid| private_working_set(pid.as_u32()),
         )
     }
 
@@ -28,22 +29,14 @@ impl Monitoring {
         let mut metrics = Vec::new();
 
         for (pid, process) in system.processes() {
-            let cpu_percent = process.cpu_usage();
-            let memory_bytes = process.memory();
-            let memory_mb = (memory_bytes as f64 / (1024.0 * 1024.0)).ceil() as u64;
-            let memory_percent = if total_memory > 0 {
-                (memory_bytes as f64 / total_memory as f64 * 100.0) as f32
-            } else {
-                0.0
-            };
-
             metrics.push((
                 pid.as_u32(),
-                ProcessMetrics {
-                    cpu_percent,
-                    memory_mb,
-                    memory_percent,
-                },
+                build_metrics(
+                    process.cpu_usage(),
+                    process.memory(),
+                    private_working_set(pid.as_u32()),
+                    total_memory,
+                ),
             ));
         }
 
@@ -55,6 +48,7 @@ fn tree_metrics(
     root: Pid,
     total_memory: u64,
     processes: impl IntoIterator<Item = (Pid, Option<Pid>, f32, u64)>,
+    mut private_bytes_for: impl FnMut(Pid) -> Option<u64>,
 ) -> Result<ProcessMetrics, String> {
     let mut children: HashMap<Pid, Vec<Pid>> = HashMap::new();
     let mut resources = HashMap::new();
@@ -71,29 +65,46 @@ fn tree_metrics(
     let mut pending = vec![root];
     let mut visited = HashSet::new();
     let mut cpu_percent = 0.0;
-    let mut memory_bytes = 0_u64;
+    let mut working_set_bytes = 0;
+    let mut private_working_set_bytes = Some(0);
     while let Some(pid) = pending.pop() {
         if !visited.insert(pid) {
             continue;
         }
         if let Some(&(cpu, memory)) = resources.get(&pid) {
             cpu_percent += cpu;
-            memory_bytes += memory;
+            working_set_bytes += memory;
+            private_working_set_bytes = private_working_set_bytes
+                .and_then(|total| private_bytes_for(pid).map(|bytes| total + bytes));
         }
         if let Some(descendants) = children.get(&pid) {
             pending.extend(descendants.iter().copied());
         }
     }
 
-    Ok(ProcessMetrics {
+    Ok(build_metrics(
         cpu_percent,
-        memory_mb: (memory_bytes as f64 / (1024.0 * 1024.0)).ceil() as u64,
-        memory_percent: if total_memory > 0 {
-            (memory_bytes as f64 / total_memory as f64 * 100.0) as f32
-        } else {
-            0.0
-        },
-    })
+        working_set_bytes,
+        private_working_set_bytes,
+        total_memory,
+    ))
+}
+
+fn build_metrics(
+    cpu_percent: f32,
+    working_set_bytes: u64,
+    private_working_set_bytes: Option<u64>,
+    total_memory: u64,
+) -> ProcessMetrics {
+    const BYTES_PER_MB: u64 = 1024 * 1024;
+    ProcessMetrics {
+        cpu_percent,
+        private_working_set_mb: private_working_set_bytes.map(|bytes| bytes.div_ceil(BYTES_PER_MB)),
+        working_set_mb: Some(working_set_bytes.div_ceil(BYTES_PER_MB)),
+        memory_percent: private_working_set_bytes
+            .filter(|_| total_memory > 0)
+            .map(|bytes| (bytes as f64 / total_memory as f64 * 100.0) as f32),
+    }
 }
 
 #[cfg(test)]
@@ -106,13 +117,17 @@ mod tests {
         system.refresh_memory();
         let pid = std::process::id();
         let first = Monitoring::get_process_metrics(pid, &mut system).unwrap();
-        assert!(first.memory_mb > 0, "Live process memory must be nonzero");
+        assert!(first.working_set_mb.unwrap() > 0);
+        #[cfg(windows)]
+        if let Some(private_mb) = first.private_working_set_mb {
+            assert!(private_mb > 0);
+        }
         let start = std::time::Instant::now();
         while start.elapsed() < std::time::Duration::from_millis(300) {
             std::hint::black_box((0..1000).sum::<u64>());
         }
         let second = Monitoring::get_process_metrics(pid, &mut system).unwrap();
-        assert!(second.memory_mb > 0);
+        assert!(second.working_set_mb.unwrap() > 0);
         assert!(second.cpu_percent > 0.0, "Busy process CPU must be nonzero");
     }
 
@@ -139,11 +154,13 @@ mod tests {
                 snapshot(5, None, 90.0, 80 * mb),
                 snapshot(6, Some(5), 90.0, 80 * mb),
             ],
+            |_| Some(mb),
         )
         .unwrap();
-        assert_eq!(metrics.memory_mb, 52);
+        assert_eq!(metrics.working_set_mb, Some(52));
+        assert_eq!(metrics.private_working_set_mb, Some(4));
         assert_eq!(metrics.cpu_percent, 111.0);
-        assert_eq!(metrics.memory_percent, 52.0);
+        assert_eq!(metrics.memory_percent, Some(4.0));
     }
 
     #[test]
@@ -152,11 +169,13 @@ mod tests {
             Pid::from_u32(1),
             0,
             [snapshot(1, Some(2), 1.0, 1), snapshot(2, Some(1), 2.0, 1)],
+            |_| Some(1),
         )
         .unwrap();
-        assert_eq!(metrics.memory_mb, 1);
+        assert_eq!(metrics.working_set_mb, Some(1));
+        assert_eq!(metrics.private_working_set_mb, Some(1));
         assert_eq!(metrics.cpu_percent, 3.0);
-        assert_eq!(metrics.memory_percent, 0.0);
+        assert_eq!(metrics.memory_percent, None);
     }
 
     #[test]
@@ -164,8 +183,16 @@ mod tests {
         let root = snapshot(1, None, 1.0, 1024 * 1024);
         let child = snapshot(2, Some(1), 2.0, 1024 * 1024);
         for (processes, expected_mb) in [(vec![root], 1), (vec![root, child], 2), (vec![root], 1)] {
-            let metrics = tree_metrics(Pid::from_u32(1), 0, processes).unwrap();
-            assert_eq!(metrics.memory_mb, expected_mb);
+            let metrics = tree_metrics(Pid::from_u32(1), 100 * 1024 * 1024, processes, |pid| {
+                (pid.as_u32() == 1).then_some(1024 * 1024)
+            })
+            .unwrap();
+            assert_eq!(metrics.working_set_mb, Some(expected_mb));
+            assert_eq!(
+                metrics.private_working_set_mb,
+                (expected_mb == 1).then_some(1)
+            );
+            assert_eq!(metrics.memory_percent, (expected_mb == 1).then_some(1.0));
             assert_eq!(
                 metrics.cpu_percent,
                 if expected_mb == 1 { 1.0 } else { 3.0 }
@@ -175,6 +202,11 @@ mod tests {
 
     #[test]
     fn rejects_missing_root_even_when_children_exist() {
-        assert!(tree_metrics(Pid::from_u32(1), 0, [snapshot(2, Some(1), 1.0, 1)]).is_err());
+        assert!(
+            tree_metrics(Pid::from_u32(1), 0, [snapshot(2, Some(1), 1.0, 1)], |_| {
+                None
+            })
+            .is_err()
+        );
     }
 }

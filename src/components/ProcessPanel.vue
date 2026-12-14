@@ -52,13 +52,13 @@
             {{ proc.status === 'Running' ? metrics.cpuPercent.toFixed(1) + '%' : '—' }}
           </span>
         </div>
-        <div class="metric">
-          <span class="m-label">Memory</span>
-          <span class="m-val" :class="{ 'val-dim': proc.status !== 'Running' }">
-            <span v-if="proc.status === 'Running'">
-              {{ metrics.memoryMb }} MB
-              <span class="m-sub">&thinsp;{{ metrics.memoryPercent.toFixed(1) }}%</span>
-            </span>
+        <div class="metric metric-memory">
+          <span class="m-label">Memory Private WS / WS</span>
+          <span class="m-val" :class="{ 'val-dim': metrics.privateWorkingSetMb === null && metrics.workingSetMb === null }">
+            <template v-if="proc.status === 'Running'">
+              {{ metrics.privateWorkingSetMb === null ? '—' : metrics.privateWorkingSetMb + ' MB' }}<span v-if="metrics.memoryPercent !== null">&thinsp;({{ metrics.memoryPercent.toFixed(1) }}%)</span>
+              <span class="m-sub"> / {{ metrics.workingSetMb === null ? '—' : metrics.workingSetMb + ' MB' }}</span>
+            </template>
             <span v-else>—</span>
           </span>
         </div>
@@ -164,6 +164,7 @@ import { useProcessStore } from '@/stores/processStore'
 import { useDialog } from '@/composables/useDialog'
 import { windowActive } from '@/composables/useWindowActivity'
 import { usePolling } from '@/composables/usePolling'
+import { emptyProcessMetrics } from '@/types/process'
 
 const store = useProcessStore()
 const { openConfirm, openAlert } = useDialog()
@@ -172,7 +173,7 @@ const autoScroll = ref(true)
 const saving = ref(false)
 const savedMsg = ref(false)
 const logsEl = ref<HTMLElement>()
-const metrics = reactive({ cpuPercent: 0, memoryMb: 0, memoryPercent: 0 })
+const metrics = reactive({ ...emptyProcessMetrics })
 const draft = reactive({ autoRestart: false, autoStart: false, workingDir: '' })
 
 const proc = computed(() => store.selectedProcess())
@@ -203,7 +204,7 @@ const metricsTarget = computed(() => {
 let metricsRevision = 0
 watch(metricsTarget, () => {
   metricsRevision++
-  Object.assign(metrics, { cpuPercent: 0, memoryMb: 0, memoryPercent: 0 })
+  Object.assign(metrics, emptyProcessMetrics)
 }, { flush: 'sync' })
 
 usePolling(async () => {
@@ -228,9 +229,7 @@ onBeforeUnmount(() => {
 })
 
 watch(() => store.selectedProcessId, async (id) => {
-  metrics.cpuPercent = 0
-  metrics.memoryMb = 0
-  metrics.memoryPercent = 0
+  Object.assign(metrics, emptyProcessMetrics)
   showSettings.value = false
   stopLogListener()
   if (!id) return
@@ -507,6 +506,8 @@ function parseAnsi(raw: string): string {
   gap: 3px;
 }
 .metric:last-child { border-right: none; }
+.metric-memory { min-width: 200px; }
+.metric-memory .m-val { white-space: normal; }
 .m-label {
   font-size: var(--font-size-small);
   font-weight: 700;

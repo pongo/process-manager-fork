@@ -82,7 +82,10 @@
               <template v-if="p.status === 'Running'">
                 <span>CPU {{ store.getProcessMetrics(p.id).cpuPercent.toFixed(1) }}%</span>
                 <span class="meta-separator">·</span>
-                <span>Memory {{ store.getProcessMetrics(p.id).memoryMb }} MB</span>
+                <span class="row-memory" title="Memory Private WS / Working Set">
+                  Memory {{ store.getProcessMetrics(p.id).privateWorkingSetMb ?? '—' }}
+                  / {{ store.getProcessMetrics(p.id).workingSetMb ?? '—' }} MB
+                </span>
               </template>
               <template v-else>—</template>
             </div>
@@ -423,6 +426,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
 .row-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 5px;
   margin-top: 3px;
@@ -435,6 +439,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 .row-meta.meta-hidden { visibility: hidden; }
 .process-row.selected .row-meta { color: var(--text-secondary); }
 .meta-separator { color: var(--border-control-hover); }
+.row-memory { white-space: nowrap; }
 
 .crash-badge {
   font-size: var(--font-size-small); font-weight: 700; color: var(--danger);

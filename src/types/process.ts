@@ -22,9 +22,17 @@ export interface LogEntry {
 
 export interface ProcessMetrics {
   cpuPercent: number;
-  memoryMb: number;
-  memoryPercent: number;
+  privateWorkingSetMb: number | null;
+  workingSetMb: number | null;
+  memoryPercent: number | null;
 }
+
+export const emptyProcessMetrics: Readonly<ProcessMetrics> = {
+  cpuPercent: 0,
+  privateWorkingSetMb: null,
+  workingSetMb: null,
+  memoryPercent: null,
+};
 
 export interface ProcessConfig {
   id: string;

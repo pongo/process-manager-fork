@@ -45,11 +45,12 @@ pub struct ProcessState {
     pub crash_count: u32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ProcessMetrics {
     pub cpu_percent: f32,
-    pub memory_mb: u64,
-    pub memory_percent: f32,
+    pub private_working_set_mb: Option<u64>,
+    pub working_set_mb: Option<u64>,
+    pub memory_percent: Option<f32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

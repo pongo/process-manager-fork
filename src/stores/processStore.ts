@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 import { reactive, ref } from "vue";
-import type { Process, LogEntry, ProcessMetrics } from "@/types/process";
+import { emptyProcessMetrics, type Process, type LogEntry, type ProcessMetrics } from "@/types/process";
 import { invoke } from "@tauri-apps/api/core";
 
 export const useProcessStore = defineStore("process", () => {
@@ -30,13 +30,7 @@ export const useProcessStore = defineStore("process", () => {
   };
 
   const getProcessMetrics = (id: string): ProcessMetrics => {
-    return (
-      metrics[id] || {
-        cpuPercent: 0,
-        memoryMb: 0,
-        memoryPercent: 0,
-      }
-    );
+    return metrics[id] ?? { ...emptyProcessMetrics };
   };
 
   const addProcess = async (
@@ -170,7 +164,7 @@ export const useProcessStore = defineStore("process", () => {
       processes.value = result;
       result.forEach((p) => {
         if (!logs[p.id]) logs[p.id] = [];
-        if (!metrics[p.id]) metrics[p.id] = { cpuPercent: 0, memoryMb: 0, memoryPercent: 0 };
+        if (!metrics[p.id]) metrics[p.id] = { ...emptyProcessMetrics };
       });
     } catch (error) {
       console.error("Failed to load processes:", error);
@@ -218,14 +212,17 @@ export const useProcessStore = defineStore("process", () => {
 
   const updateMetrics = async (id: string, isCurrent: () => boolean = () => true) => {
     try {
-      const result: { cpu_percent: number; memory_mb: number; memory_percent: number } = await invoke(
-        "get_metrics",
-        { processId: id }
-      );
+      const result = await invoke<{
+        cpu_percent: number;
+        private_working_set_mb: number | null;
+        working_set_mb: number | null;
+        memory_percent: number | null;
+      }>("get_metrics", { processId: id });
       if (!isCurrent()) return;
       metrics[id] = {
         cpuPercent: result.cpu_percent,
-        memoryMb: result.memory_mb,
+        privateWorkingSetMb: result.private_working_set_mb,
+        workingSetMb: result.working_set_mb,
         memoryPercent: result.memory_percent,
       };
     } catch (error) {
@@ -248,7 +245,7 @@ export const useProcessStore = defineStore("process", () => {
       processes.value = result;
       result.forEach((p) => {
         if (!logs[p.id]) logs[p.id] = [];
-        if (!metrics[p.id]) metrics[p.id] = { cpuPercent: 0, memoryMb: 0, memoryPercent: 0 };
+        if (!metrics[p.id]) metrics[p.id] = { ...emptyProcessMetrics };
       });
     } catch (error) {
       console.error("Failed to load config:", error);
