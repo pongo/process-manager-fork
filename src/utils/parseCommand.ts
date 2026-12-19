@@ -1,3 +1,12 @@
+export function formatCommand(command: string, args: readonly string[]): string {
+  return [command, ...args].map((part) => {
+    if (part && !/[\s"]/.test(part)) return part
+    const escaped = part.replace(/(\\*)"/g, (_, slashes: string) => slashes + slashes + '\\"')
+      .replace(/\\+$/, (slashes) => slashes + slashes)
+    return `"${escaped}"`
+  }).join(' ')
+}
+
 export function parseCommand(raw: string): { cmd: string; args: string[] } {
   const parts: string[] = []
   let part = ''

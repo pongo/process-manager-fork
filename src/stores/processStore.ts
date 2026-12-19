@@ -135,7 +135,8 @@ export const useProcessStore = defineStore("process", () => {
     id: string,
     autoRestart?: boolean,
     autoStart?: boolean,
-    workingDir?: string
+    workingDir?: string,
+    command?: { cmd: string; args: string[] }
   ) => {
     try {
       await invoke("update_process", {
@@ -143,12 +144,18 @@ export const useProcessStore = defineStore("process", () => {
         autoRestart,
         autoStart,
         workingDir: workingDir !== undefined ? workingDir : null,
+        command: command?.cmd,
+        args: command?.args,
       });
       const process = processes.value.find((p) => p.id === id);
       if (process) {
         if (autoRestart !== undefined) process.autoRestart = autoRestart;
         if (autoStart !== undefined) process.autoStart = autoStart;
         if (workingDir !== undefined) process.workingDir = workingDir || undefined;
+        if (command) {
+          process.command = command.cmd;
+          process.args = command.args;
+        }
       }
     } catch (error) {
       console.error("Failed to update process:", error);

@@ -199,26 +199,46 @@ pub async fn update_process(
     auto_restart: Option<bool>,
     auto_start: Option<bool>,
     working_dir: Option<String>,
+    command: Option<String>,
+    args: Option<Vec<String>>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
+    if command.as_deref().is_some_and(|value| value.trim().is_empty()) {
+        return Err("Command is required.".to_string());
+    }
     let mut manager = state.manager.lock().map_err(|e| e.to_string())?;
 
-    if let Some(process) = manager.get_process_mut(&process_id) {
-        if let Some(ar) = auto_restart {
-            process.auto_restart = ar;
-        }
-        if let Some(as_val) = auto_start {
-            process.auto_start = as_val;
-        }
-        // empty string means "clear working dir"
-        match working_dir {
-            Some(ref dir) if dir.is_empty() => process.working_dir = None,
-            Some(dir) => process.working_dir = Some(dir),
-            None => {}
-        }
+    let process = manager
+        .get_process_mut(&process_id)
+        .ok_or_else(|| "Process not found".to_string())?;
+    let previous = process.to_config();
+    if let Some(command) = command {
+        process.command = command;
+    }
+    if let Some(args) = args {
+        process.args = args;
+    }
+    if let Some(auto_restart) = auto_restart {
+        process.auto_restart = auto_restart;
+    }
+    if let Some(auto_start) = auto_start {
+        process.auto_start = auto_start;
+    }
+    if let Some(dir) = working_dir {
+        process.working_dir = Some(dir).filter(|dir| !dir.is_empty());
     }
 
-    persist_config(&manager)
+    if let Err(error) = persist_config(&manager) {
+        if let Some(process) = manager.get_process_mut(&process_id) {
+            process.command = previous.command;
+            process.args = previous.args;
+            process.auto_restart = previous.auto_restart;
+            process.auto_start = previous.auto_start;
+            process.working_dir = previous.working_dir;
+        }
+        return Err(error);
+    }
+    Ok(())
 }
 
 #[tauri::command]

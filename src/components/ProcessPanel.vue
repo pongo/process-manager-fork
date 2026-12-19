@@ -76,7 +76,7 @@
         </div>
         <div class="metric">
           <span class="m-label">Command</span>
-          <span class="m-val m-mono">{{ proc.command }}{{ proc.args?.length ? ' ' + proc.args.join(' ') : '' }}</span>
+          <span class="m-val m-mono">{{ commandLine }}</span>
         </div>
       </div>
 
@@ -107,6 +107,10 @@
             </div>
             <div class="settings-col">
               <div class="settings-section-title">Process</div>
+              <div class="settings-field">
+                <label for="process-command" class="sf-label">Command</label>
+                <input id="process-command" v-model="draft.command" type="text" class="sf-input" />
+              </div>
               <div class="settings-field">
                 <label class="sf-label">Working Directory</label>
                 <input v-model="draft.workingDir" type="text" class="sf-input"
@@ -165,6 +169,7 @@ import { useDialog } from '@/composables/useDialog'
 import { windowActive } from '@/composables/useWindowActivity'
 import { usePolling } from '@/composables/usePolling'
 import { emptyProcessMetrics } from '@/types/process'
+import { formatCommand, parseCommand } from '@/utils/parseCommand'
 
 const store = useProcessStore()
 const { openConfirm, openAlert } = useDialog()
@@ -174,9 +179,10 @@ const saving = ref(false)
 const savedMsg = ref(false)
 const logsEl = ref<HTMLElement>()
 const metrics = reactive({ ...emptyProcessMetrics })
-const draft = reactive({ autoRestart: false, autoStart: false, workingDir: '' })
+const draft = reactive({ autoRestart: false, autoStart: false, workingDir: '', command: '' })
 
 const proc = computed(() => store.selectedProcess())
+const commandLine = computed(() => proc.value ? formatCommand(proc.value.command, proc.value.args ?? []) : '')
 const currentLogs = computed(() =>
   store.selectedProcessId ? store.getProcessLogs(store.selectedProcessId) : []
 )
@@ -195,6 +201,7 @@ const syncDraft = () => {
   draft.autoRestart = p.autoRestart
   draft.autoStart = p.autoStart
   draft.workingDir = p.workingDir ?? ''
+  draft.command = commandLine.value
 }
 
 const metricsTarget = computed(() => {
@@ -307,13 +314,14 @@ const saveSettings = async () => {
   if (!store.selectedProcessId) return
   saving.value = true
   try {
+    const command = parseCommand(draft.command)
     await store.updateProcess(
       store.selectedProcessId,
       draft.autoRestart,
       draft.autoStart,
-      draft.workingDir
+      draft.workingDir,
+      command
     )
-    await store.saveConfig()
     savedMsg.value = true
     setTimeout(() => { savedMsg.value = false }, 2000)
   } catch (e) {
